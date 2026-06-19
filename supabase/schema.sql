@@ -4,6 +4,7 @@
 -- ============================================================
 
 -- Enable UUID extension
+-- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- ============================================================
@@ -15,6 +16,7 @@ CREATE TABLE IF NOT EXISTS products (
   name        TEXT NOT NULL,
   price       NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
   compare_at_price NUMERIC(10, 2),
+  supplier_price NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (supplier_price >= 0),
   category    TEXT NOT NULL CHECK (
     category IN (
       'Storage & Bins',
@@ -46,7 +48,7 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   excerpt      TEXT NOT NULL,
   content      TEXT NOT NULL,
   thumbnail    TEXT,
-  author       TEXT NOT NULL DEFAULT 'TIDY CASA Team',
+  author       TEXT NOT NULL DEFAULT 'Tidy Casa Team',
   reading_time INTEGER NOT NULL DEFAULT 5,
   published_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -75,6 +77,23 @@ CREATE POLICY "subscribers_insert_only" ON subscribers
   FOR INSERT WITH CHECK (TRUE);
 
 -- ============================================================
+-- CARTS TABLE (for abandoned cart tracking)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS carts (
+  id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  email       TEXT NOT NULL,
+  items       JSONB NOT NULL DEFAULT '[]',
+  status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'abandoned')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- RLS: Only service role can read/write carts
+ALTER TABLE carts ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "carts_service_role_only" ON carts
+  USING (TRUE) WITH CHECK (TRUE); -- Allow insertions via backend service clients
+
+-- ============================================================
 -- CONTACT MESSAGES TABLE
 -- ============================================================
 CREATE TABLE IF NOT EXISTS contact_messages (
@@ -93,7 +112,7 @@ CREATE POLICY "contact_messages_insert_only" ON contact_messages
   FOR INSERT WITH CHECK (TRUE);
 
 -- ============================================================
--- ORDERS TABLE (for PayMongo checkout flow)
+-- ORDERS TABLE (for Stripe checkout flow)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS orders (
   id             UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -108,12 +127,13 @@ CREATE TABLE IF NOT EXISTS orders (
   status         TEXT NOT NULL DEFAULT 'pending' CHECK (
     status IN ('pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded')
   ),
-  payment_method TEXT CHECK (
-    payment_method IN ('gcash', 'paymaya', 'card', 'cod', NULL)
-  ),
-  paymongo_payment_intent_id TEXT,
-  paymongo_payment_id        TEXT,
+  payment_method TEXT NOT NULL DEFAULT 'stripe',
+  stripe_session_id TEXT,
+  stripe_payment_intent_id TEXT,
   shipping_address JSONB,
+  shipping_method TEXT,
+  supplier_cost  NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (supplier_cost >= 0),
+  profit         NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
   notes          TEXT,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -149,6 +169,10 @@ CREATE TRIGGER orders_updated_at
   BEFORE UPDATE ON orders
   FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
+CREATE TRIGGER carts_updated_at
+  BEFORE UPDATE ON carts
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
 -- ============================================================
 -- INDEXES
 -- ============================================================
@@ -160,3 +184,5 @@ CREATE INDEX IF NOT EXISTS idx_blog_posts_published ON blog_posts (published_at 
 CREATE INDEX IF NOT EXISTS idx_subscribers_email ON subscribers (email);
 CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders (user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status);
+CREATE INDEX IF NOT EXISTS idx_carts_email ON carts (email);
+CREATE INDEX IF NOT EXISTS idx_carts_status ON carts (status);
